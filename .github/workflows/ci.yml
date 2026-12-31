@@ -1,0 +1,52 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env: { POSTGRES_PASSWORD: test }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Tests on PGlite
+        run: npm test
+      - name: The same tests on a PostgreSQL server
+        run: npm test
+        env: { TEST_DATABASE_URL: "postgres://postgres:test@localhost:5432/postgres" }
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start, set up, open an account, order a card, pay for a coffee, close the day
+        run: |
+          export STAFF_PASSWORD=$(openssl rand -hex 12)
+          docker compose up -d --build
+          for i in $(seq 1 30); do curl -sf localhost:8080/api/health && break; sleep 2; done
+          docker compose exec -T app node src/server/setup.ts
+          curl -sf localhost:8080/ | grep -q Tidemark
+          post() { curl -sf -H 'Content-Type: application/json' -H "Authorization: Bearer ${3:-}" -d "$2" "localhost:8080/api$1"; }
+          me=$(post /signup '{"name":"Anna Example","email":"anna@mail.example","password":"example password","pin":"482913","birth_date":"1990-05-05","country":"LT"}' | jq -r .token)
+          post /me/card '{}' "$me"
+          overview=$(curl -sf -H "Authorization: Bearer $me" localhost:8080/api/me/overview)
+          post /simulator/deposit "{\"iban\":$(jq .iban <<<"$overview"),\"currency\":\"EUR\",\"amount\":\"100.00\"}"
+          post /simulator/pay "{\"shop\":\"coffee\",\"card\":$(jq .card.id <<<"$overview")}" | tee /dev/stderr | jq -e .approved
+          post /simulator/night '{}'
+          staff=$(post /login "{\"staff\":true,\"email\":\"finance@bank.example\",\"password\":\"$STAFF_PASSWORD\"}" | jq -r .token)
+          post /staff/close '{}' "$staff" | tee /dev/stderr | jq -e .ok
+          # A day has passed, so the first session has ended.
+          me=$(post /login '{"email":"anna@mail.example","password":"example password"}' | jq -r .token)
+          curl -sf -H "Authorization: Bearer $me" localhost:8080/api/me/overview | jq -e '.eur.available == "9620"'
+          docker compose logs app
+          ! docker compose logs app | grep -q 'job '
