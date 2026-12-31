@@ -1,0 +1,18 @@
+# For a look around on one machine. The database password is an example, and the simulator is on.
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: bank, POSTGRES_PASSWORD: bank, POSTGRES_DB: bank }
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "bank"], interval: 2s, retries: 30 }
+  app:
+    build: .
+    depends_on: { db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgres://bank:bank@db:5432/bank
+      NETWORK_KEY: ${NETWORK_KEY:-example-key-of-the-simulated-network}
+      BANK_KEY: ${BANK_KEY:-example-key-of-the-simulated-bank}
+      STAFF_PASSWORD: ${STAFF_PASSWORD:?choose a password for the back office, 12 characters or more}
+      SIMULATOR: "on"
+    ports: ["127.0.0.1:8080:8080"]
+volumes: { data: {} }
